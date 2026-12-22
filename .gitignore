@@ -1,0 +1,7 @@
+/.php-cs-fixer.cache
+/.phpunit.cache/
+/composer.lock
+/var/
+/vendor/
+/composer.local.json
+/composer.local.lock
