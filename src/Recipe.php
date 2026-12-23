@@ -29,29 +29,34 @@ final readonly class Recipe
         public array $problems = [],
     ) {}
 
-    /** @return list<string> the services it takes */
+    /** @return array<string, string> the services it takes, each with the keys it is taken for */
     public function needs(): array
     {
-        return $this->other === null ? self::instances($this->data) : [$this->other];
+        return $this->other === null ? self::instances($this->data, '') : [$this->other => ''];
     }
 
     /**
      * @param array<array-key, mixed> $data
+     * @param string                  $path of the data inside those of the service: "books."
      *
-     * @return list<string>
+     * @return array<string, string>
      */
-    private static function instances(array $data): array
+    private static function instances(array $data, string $path): array
     {
-        $classes = [];
+        $keys = [];
 
-        foreach ($data as $value) {
-            if ($value instanceof Instance) {
-                $classes[] = Name::of($value->class);
-            } elseif (\is_array($value)) {
-                $classes = [...$classes, ...self::instances($value)];
+        foreach ($data as $key => $value) {
+            $inside = match (true) {
+                $value instanceof Instance => [Name::of($value->class) => "{$path}{$key}"],
+                \is_array($value) => self::instances($value, "{$path}{$key}."),
+                default => [],
+            };
+
+            foreach ($inside as $class => $for) {
+                $keys[$class] = isset($keys[$class]) ? "{$keys[$class]}, {$for}" : $for;
             }
         }
 
-        return $classes;
+        return $keys;
     }
 }
