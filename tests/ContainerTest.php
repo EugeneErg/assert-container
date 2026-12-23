@@ -9,7 +9,9 @@ use Closure;
 use Countable;
 use DateTimeImmutable;
 use DomainException;
+use EugeneErg\Assert\Assert;
 use EugeneErg\Assert\Attributes as A;
+use EugeneErg\Assert\ValidationException;
 use EugeneErg\AssertContainer\Container;
 use EugeneErg\AssertContainer\Instance;
 use EugeneErg\AssertContainer\NotFoundException;
@@ -22,9 +24,11 @@ use PHPUnit\Framework\Attributes\CoversNamespace;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
+use Psr\Container\NotFoundExceptionInterface;
 use stdClass;
 use Throwable;
 use Traversable;
+use App\Nope;
 
 /**
  * @internal
@@ -196,7 +200,7 @@ final class ContainerTest extends TestCase
 
         try {
             $container->get($class);
-        } catch (WiringException $exception) {
+        } catch (NotFoundException|WiringException $exception) {
             self::assertSame(implode(PHP_EOL, $expected), str_replace(__NAMESPACE__ . '\\', '', $exception->getMessage()));
 
             return;
@@ -263,6 +267,16 @@ final class ContainerTest extends TestCase
             Twice::class,
         ];
 
+        yield 'instance of no class' => [['App\Nope: There is no such class. (needed by Pipeline)'], [Pipeline::class => ['shelves' => [new Instance('App\Nope')], 'either' => 'x']], Pipeline::class]; // @phpstan-ignore argument.type
+
+        yield 'type of no class' => [['App\Nope: There is no such class. (needed by Misses)'], [], Misses::class];
+
+        yield 'array for a type of no class' => [['Misses: nope is of App\Nope, but there is no such class.'], [Misses::class => ['nope' => []]], Misses::class];
+
+        yield 'nullable values left out' => [['Connection: dsn must exist', 'Connection: options must exist', 'Connection: color must exist', 'Connection: names must exist'], [], Connection::class];
+
+        yield 'values left out' => [['Painted: color must exist', 'Painted: names must exist'], [], Painted::class];
+
         yield 'itself' => [['Rare: It is given for itself: leave it out, a class is built without that.'], [Rare::class => Rare::class], Rare::class];
 
         yield 'circle' => [['First: It needs itself: First → Second → First. (needed by Outer)'], [], Outer::class];
@@ -285,8 +299,8 @@ final class ContainerTest extends TestCase
         $container = new Container([Rare::class => ['number' => 'a'], 'App\Nothing' => [], Settings::class => []]); // @phpstan-ignore argument.type (it is what is checked)
         $problems = $container->inspect(Rare::class, 'App\Missing')->problems; // @phpstan-ignore argument.type
 
-        self::assertSame(['App\Missing', 'App\Nothing', Rare::class, Settings::class], array_column($problems, 'class'));
-        self::assertSame('App\Missing: There is no such class.', self::texts($problems)[0] ?? null);
+        self::assertSame([Rare::class, 'App\Missing', 'App\Nothing', Settings::class], array_column($problems, 'class'));
+        self::assertSame('App\Missing: There is no such class.', self::texts($problems)[1] ?? null);
     }
 
     public function testWhatOnlyObjectsTell(): void
@@ -344,11 +358,180 @@ final class ContainerTest extends TestCase
         self::assertFalse($container->has('App\Nothing'));
     }
 
+    /** @param class-string $class */
+    #[DataProvider('provideWhatItHasNotIsNotFoundCases')]
+    public function testWhatItHasNotIsNotFound(string $class): void
+    {
+        $container = new Container();
+        self::assertFalse($container->has($class));
+
+        $this->expectException(NotFoundExceptionInterface::class);
+        $container->get($class);
+    }
+
+    /** @return iterable<array{class-string}> */
+    public static function provideWhatItHasNotIsNotFoundCases(): iterable
+    {
+        yield [Shelf::class];
+
+        yield [Half::class];
+
+        yield [Color::class];
+
+        yield [DateTimeImmutable::class];
+
+        yield [Closed::class];
+    }
+
+    public function testWhatAServiceNeedsAndIsNotThereIsNoNotFound(): void
+    {
+        self::assertTrue((new Container())->has(Reader::class));
+        $this->expectException(WiringException::class);
+        (new Container())->get(Reader::class);
+    }
+
+    /** @param array<class-string, array<array-key, mixed>|object|string> $given */
+    #[DataProvider('provideAnExceptionOfAssertInAServiceIsItsOwnCases')]
+    public function testAnExceptionOfAssertInAServiceIsItsOwn(array $given): void
+    {
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('1 must be greater than 5');
+        (new Container($given))->get(Service::class);
+    }
+
+    /** @return iterable<string, array{array<class-string, array<array-key, mixed>|object|string>}> */
+    public static function provideAnExceptionOfAssertInAServiceIsItsOwnCases(): iterable
+    {
+        yield 'closure' => [[Service::class => static function (): Service {
+            self::refuse();
+
+            return new Service(new Books(new Settings(1)), new Settings(1));
+        }]];
+
+        yield 'closure of what it needs' => [[Settings::class => static function (): Settings {
+            self::refuse();
+
+            return new Settings(1);
+        }]];
+
+        yield 'constructor' => [[Settings::class => ['limit' => 1], Service::class => static fn(Strict $strict): Service => new Service($strict->books, $strict->books->settings), Strict::class => ['number' => 1]]];
+
+        yield 'constructor of an object inside' => [[Settings::class => ['limit' => 1], Service::class => static fn(Outside $around): Service => new Service($around->strict->books, $around->strict->books->settings), Outside::class => ['strict' => ['number' => 1]]]];
+    }
+
+    public function testACircleOfClosuresWhichAskTheContainer(): void
+    {
+        /** @var ArrayObject<int, Container> $box */
+        $box = new ArrayObject();
+        $box[] = $container = new Container([
+            Rare::class => static fn(): Rare => new Rare($box[0]?->get(Books::class)->settings->limit ?? 1),
+            Books::class => static fn(): Books => new Books(new Settings($box[0]?->get(Rare::class)->number ?? 1)),
+        ]);
+
+        $this->expectException(WiringException::class);
+        $this->expectExceptionMessage(Rare::class . ': It needs itself: ' . Rare::class . ' → ' . Books::class . ' → ' . Rare::class . '.');
+        $container->get(Rare::class);
+    }
+
+    public function testACircleBehindAClosureIsToldOnce(): void
+    {
+        /** @var ArrayObject<int, Container> $box */
+        $box = new ArrayObject();
+        $box[] = $container = new Container([
+            stdClass::class => static fn(): stdClass => (object) [$box[0]?->get(Reader::class)],
+            Shelf::class => static fn(): Shelf => $box[0]?->get(Reader::class)->shelf ?? new Rare(),
+        ]);
+
+        try {
+            $container->get(stdClass::class);
+            self::fail('It was built.');
+        } catch (WiringException $exception) {
+            self::assertSame([Reader::class . ': It needs itself: ' . Reader::class . ' → ' . Shelf::class . ' → ' . Reader::class . '. (needed by stdClass)'], self::texts($exception->problems));
+        }
+    }
+
+    /** @param class-string $asked */
+    #[DataProvider('provideWhatAClosureAsksTheContainerForIsToldCases')]
+    public function testWhatAClosureAsksTheContainerForIsTold(string $asked, string $expected): void
+    {
+        /** @var ArrayObject<int, Container> $box */
+        $box = new ArrayObject();
+        $box[] = $container = new Container([stdClass::class => static fn(): stdClass => (object) [$box[0]?->get($asked)]]);
+
+        try {
+            $container->get(stdClass::class);
+        } catch (NotFoundException|WiringException $exception) {
+            self::assertSame(stdClass::class, $exception->problems[0]->chain[0] ?? null);
+            self::assertSame($expected, str_replace(__NAMESPACE__ . '\\', '', $exception->getMessage()));
+
+            return;
+        }
+
+        self::fail('It was built.');
+    }
+
+    /** @return iterable<array{class-string, string}> */
+    public static function provideWhatAClosureAsksTheContainerForIsToldCases(): iterable
+    {
+        yield [Books::class, 'Settings: limit must exist (needed by stdClass → Books)'];
+
+        yield [Reader::class, 'Shelf: It cannot be built: say which class stands for it. (needed by stdClass → Reader)'];
+
+        yield [Shelf::class, 'Shelf: It cannot be built: say which class stands for it. (needed by stdClass)'];
+    }
+
+    public function testWhatAClosureMakesIsNotChecked(): void
+    {
+        $container = new Container([Settings::class => static fn(): Settings => new Settings(500)]);
+        $inspection = $container->inspect(Service::class);
+
+        self::assertSame([], $inspection->problems);
+        self::assertSame([
+            Books::class . ': settings: a closure makes it, so its attributes are checked when it is built. (needed by ' . Service::class . ')',
+            Service::class . ': settings: a closure makes it, so its attributes are checked when it is built.',
+        ], self::texts($inspection->unchecked));
+
+        $this->expectException(WiringException::class);
+        $this->expectExceptionMessage('settings.limit must be');
+        $container->get(Service::class);
+    }
+
+    public function testANameInAnyCase(): void
+    {
+        $lower = strtolower(Settings::class);
+        $container = new Container([$lower => ['limit' => 5], Shelf::class => '\\' . strtoupper(Books::class), Pipeline::class => ['shelves' => [new Instance('\\' . $lower)], 'either' => 'x']]);
+        $settings = $container->get(Settings::class);
+
+        self::assertSame($settings, $container->get($lower));
+        self::assertSame($settings, $container->get('\\' . Settings::class));
+        self::assertSame([$settings], $container->get(Pipeline::class)->shelves);
+        self::assertSame($container->get(Books::class), $container->get(Shelf::class));
+        self::assertTrue($container->has('\\' . $lower));
+        self::assertSame([], $container->inspect()->problems);
+        self::assertSame([], $container->inspect('\\' . $lower)->problems);
+    }
+
+    public function testANameGivenTwiceOrByAnAlias(): void
+    {
+        class_alias(Rare::class, 'EugeneErg\AssertContainer\Tests\Seldom');
+        $container = new Container([Settings::class => ['limit' => 5], '\\' . Settings::class => ['limit' => 6], 'EugeneErg\AssertContainer\Tests\Seldom' => ['number' => 2]]); // @phpstan-ignore argument.type
+
+        self::assertSame([
+            Settings::class . ': It is given twice, the second time as \\' . Settings::class . '.',
+            Rare::class . ': It is given as EugeneErg\AssertContainer\Tests\Seldom, which is an alias: give it by its own name.',
+        ], self::texts($container->inspect()->problems));
+    }
+
     public function testNotFound(): void
     {
         $this->expectException(NotFoundException::class);
-        $this->expectExceptionMessage('There is no class App\Nothing.');
+        $this->expectExceptionMessage('App\Nothing: There is no such class.');
         (new Container())->get('App\Nothing');
+    }
+
+    private static function refuse(int $number = 1): void
+    {
+        Assert::greaterThan($number, 5)->assert(); // @phpstan-ignore missingType.checkedException
     }
 
     /**
@@ -365,6 +548,31 @@ final class ContainerTest extends TestCase
 final readonly class Twice
 {
     public function __construct(public Rare $first, public Rare $second) {}
+}
+final readonly class Misses
+{
+    public function __construct(
+        public Nope $nope, // @phpstan-ignore class.notFound, class.notFound
+    ) {}
+}
+final readonly class Connection
+{
+    public function __construct(public ?string $dsn, public mixed $options, public ?Color $color, public ?StringList $names, public ?Shelf $shelf) {}
+}
+final readonly class Painted
+{
+    public function __construct(public Color $color, public StringList $names) {}
+}
+final readonly class Strict
+{
+    public function __construct(public Books $books, int $number)
+    {
+        Assert::greaterThan($number, 5)->assert(); // @phpstan-ignore missingType.checkedException
+    }
+}
+final readonly class Outside
+{
+    public function __construct(public Strict $strict) {}
 }
 interface Shelf {}
 interface Named extends Shelf {}

@@ -88,11 +88,13 @@ Settings: tabel is given, but it takes nothing of this name.
 - services that need each other in a circle: `It needs itself: First → Second → First.`;
 - a closure that does not say what it returns, or takes what is not a service.
 
-The values of a class are checked once the names in its data are right.
+The values of a class are checked once the names in its data are right and the classes it needs are there.
 
-`$inspection->unchecked` tells what only the objects can: `#[A\Count(min: 1)]` about a collection a closure makes. It is checked when the service is built.
+A value has to be given even when it may be null: a forgotten `?string $dsn` is a problem, `dsn must exist`. Only a service that may be null, `?Clock $clock`, is null when it is not given.
 
-`get()` throws `WiringException` with the same list, not only with the problem met first. An exception of a service itself passes through as it is.
+`$inspection->unchecked` tells what only the objects can: `#[A\Count(min: 1)]` about a collection a closure makes, or the attributes of a class a closure makes. They are checked when the service that takes it is built.
+
+`get()` throws `WiringException` with the same list, not only with the problem met first, and `NotFoundException` for what `has()` tells there is none. An exception of a constructor or a closure passes through as it is, one of Assert too.
 
 ## What it does not do
 

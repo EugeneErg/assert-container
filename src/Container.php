@@ -25,10 +25,10 @@ final class Container implements ContainerInterface
 {
     private readonly Recipes $recipes;
 
-    /** @var array<class-string, object> */
+    /** @var array<string, object> */
     private array $services = [];
 
-    /** @var array<class-string, class-string> what is being built now, the innermost last */
+    /** @var array<string, string> what is being built now, the innermost last */
     private array $building = [];
 
     /** @param array<class-string, array<array-key, mixed>|object|string> $given */
@@ -44,20 +44,21 @@ final class Container implements ContainerInterface
      *
      * @return ($id is class-string<T> ? T : object)
      *
-     * @throws NotFoundException when there is no such class
+     * @throws NotFoundException when has() tells there is none
      * @throws WiringException   with everything that is wrong with it
      */
     #[Override]
     public function get(string $id): object
     {
-        return $this->services[$id] ?? $this->build(self::isClass($id) ? $id : throw new NotFoundException($id));
+        // @infection-ignore-all the same service either way, only sooner
+        return $this->services[$id] ?? $this->find($id);
     }
 
     /** Whether something is given for the class, or it may be built without that. */
     #[Override]
     public function has(string $id): bool
     {
-        return self::isClass($id) && ($this->recipes->isGiven($id) || $this->recipes->of($id)->problems === []);
+        return Name::isClass($id) && ($this->recipes->isGiven($id) || $this->recipes->of($id)->problems === []);
     }
 
     /**
@@ -68,26 +69,41 @@ final class Container implements ContainerInterface
     public function inspect(string ...$classes): Inspection
     {
         $inspector = new Inspector($this->recipes);
-        $wrong = [];
 
         foreach ([...$classes, ...array_keys($this->given)] as $class) {
-            if (self::isClass($class)) {
-                $inspector->visit($class);
-            } else {
-                $wrong[] = new Problem($class, 'There is no such class.');
-            }
+            $inspector->visit(Name::of($class));
         }
 
         $inspection = $inspector->result();
 
-        return new Inspection([...$wrong, ...$inspection->problems], $inspection->unchecked);
+        return new Inspection([...$inspection->problems, ...$this->recipes->misnamed()], $inspection->unchecked);
     }
 
     /**
-     * @param class-string $class
-     *
+     * @throws NotFoundException
      * @throws WiringException
      */
+    private function find(string $id): object
+    {
+        $class = Name::of($id);
+
+        if (!$this->has($class)) {
+            $inspector = new Inspector($this->recipes);
+            $inspector->visit($class, array_values($this->building));
+
+            throw new NotFoundException($inspector->result()->problems);
+        }
+
+        return $this->service($class);
+    }
+
+    /** @throws WiringException */
+    private function service(string $class): object
+    {
+        return $this->services[$class] ?? $this->build($class);
+    }
+
+    /** @throws WiringException */
     private function build(string $class): object
     {
         $recipe = $this->recipes->of($class);
@@ -99,23 +115,30 @@ final class Container implements ContainerInterface
         $this->building[$class] = $class;
 
         try {
-            return $this->services[$class] = $recipe->ready ?? ($recipe->other !== null ? $this->get($recipe->other) : $this->make($recipe));
-        } catch (ValidationException $exception) {
-            throw $this->failure($class, $exception);
+            return $this->services[$class] = $recipe->ready ?? ($recipe->other !== null ? $this->service($recipe->other) : $this->make($recipe));
         } finally {
             unset($this->building[$class]);
         }
     }
 
-    /**
-     * @throws ValidationException
-     * @throws WiringException
-     */
+    /** @throws WiringException */
     private function make(Recipe $recipe): object
     {
         $data = $this->served($recipe->data);
 
-        return $recipe->factory === null ? Assert::hydrate($recipe->class, $data) : ($recipe->factory)(...$data);
+        if ($recipe->factory !== null) {
+            return ($recipe->factory)(...$data);
+        }
+
+        /** @var class-string $class a constructor is of a class there is */
+        $class = $recipe->class;
+
+        try {
+            return Assert::hydrate($class, $data);
+        } catch (ValidationException $exception) {
+            // when the data are right, it is the constructor that has thrown it, about something of its own
+            throw Assert::attributes($class)->validate($data) ? $exception : $this->failure($class, $exception); // @phpstan-ignore missingType.checkedException (it belongs to the service)
+        }
     }
 
     /**
@@ -129,7 +152,7 @@ final class Container implements ContainerInterface
     {
         foreach ($data as $key => $value) {
             $data[$key] = match (true) {
-                $value instanceof Instance => $this->get($value->class),
+                $value instanceof Instance => $this->service(Name::of($value->class)),
                 \is_array($value) => $this->served($value),
                 default => $value,
             };
@@ -138,28 +161,23 @@ final class Container implements ContainerInterface
         return $data;
     }
 
-    /**
-     * Everything that is wrong with what was asked for, not only what was met first.
-     *
-     * @param class-string $class
-     */
+    /** Everything that is wrong with what was asked for, not only what was met first. */
     private function failure(string $class, ?ValidationException $exception = null): WiringException
     {
+        $chain = array_values($this->building);
         $inspector = new Inspector($this->recipes);
-        $inspector->visit(array_values($this->building)[0] ?? $class);
+        $inspector->visit($chain[0] ?? $class);
         $problems = $inspector->result()->problems;
-        $chain = array_values(array_diff($this->building, [$class]));
+
+        if ($problems === [] && $exception === null) { // a closure has asked the container for it by itself
+            $inspector->visit($class, $chain);
+            $problems = $inspector->result()->problems;
+        }
 
         foreach ($problems === [] && $exception !== null ? $exception->violations : [] as $violation) { // only the objects could tell it
-            $problems[] = new Problem($class, $violation->message, $chain);
+            $problems[] = new Problem($class, $violation->message, \array_slice($chain, 0, -1));
         }
 
         return new WiringException($problems, $exception);
-    }
-
-    /** @phpstan-assert-if-true class-string $id */
-    private static function isClass(string $id): bool
-    {
-        return class_exists($id) || interface_exists($id);
     }
 }

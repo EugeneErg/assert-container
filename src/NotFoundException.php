@@ -7,11 +7,12 @@ namespace EugeneErg\AssertContainer;
 use LogicException;
 use Psr\Container\NotFoundExceptionInterface;
 
-/** There is no class or interface of the name asked for. */
+/** What was asked for is not in the container: there is no such class, or it is not said how to build it. */
 final class NotFoundException extends LogicException implements NotFoundExceptionInterface
 {
-    public function __construct(string $id)
+    /** @param list<Problem> $problems */
+    public function __construct(public readonly array $problems)
     {
-        parent::__construct("There is no class {$id}.");
+        parent::__construct(Problem::texts($problems));
     }
 }

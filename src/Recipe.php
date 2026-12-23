@@ -14,8 +14,8 @@ use Closure;
 final readonly class Recipe
 {
     /**
-     * @param class-string                   $class    of the object to come, as far as it is known
-     * @param null|class-string              $other    the service which stands for this one
+     * @param string                         $class    of the object to come, as far as it is known
+     * @param null|string                    $other    the service which stands for this one
      * @param array<array-key, mixed>        $data     for the constructor or the closure, with an {@see Instance} for every service
      * @param null|Closure(mixed...): object $factory
      * @param list<string>                   $problems
@@ -29,7 +29,7 @@ final readonly class Recipe
         public array $problems = [],
     ) {}
 
-    /** @return list<class-string> the services it takes */
+    /** @return list<string> the services it takes */
     public function needs(): array
     {
         return $this->other === null ? self::instances($this->data) : [$this->other];
@@ -38,7 +38,7 @@ final readonly class Recipe
     /**
      * @param array<array-key, mixed> $data
      *
-     * @return list<class-string>
+     * @return list<string>
      */
     private static function instances(array $data): array
     {
@@ -46,7 +46,7 @@ final readonly class Recipe
 
         foreach ($data as $value) {
             if ($value instanceof Instance) {
-                $classes[] = $value->class;
+                $classes[] = Name::of($value->class);
             } elseif (\is_array($value)) {
                 $classes = [...$classes, ...self::instances($value)];
             }

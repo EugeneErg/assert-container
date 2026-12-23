@@ -22,20 +22,69 @@ use Psr\Container\ContainerInterface;
  */
 final readonly class Recipes
 {
-    /** @param array<class-string, array<array-key, mixed>|object|string> $given */
-    public function __construct(private array $given) {}
+    /** @var array<string, array<array-key, mixed>|object|string> by the key of the name: no class is loaded for it */
+    private array $given;
+
+    /** @var array<string, string> the names as they were given, by the same keys */
+    private array $names;
+
+    /** @var list<string> the names given again, written another way */
+    private array $again;
+
+    /** @param array<string, array<array-key, mixed>|object|string> $given */
+    public function __construct(array $given)
+    {
+        $values = $names = $again = [];
+
+        foreach ($given as $name => $value) {
+            $key = Name::key($name);
+
+            if (isset($names[$key])) {
+                $again[] = $name;
+            }
+
+            $values[$key] = $value;
+            $names[$key] = $name;
+        }
+
+        $this->given = $values;
+        $this->names = $names;
+        $this->again = $again;
+    }
 
     public function isGiven(string $class): bool
     {
-        return isset($this->given[$class]);
+        return isset($this->given[Name::key($class)]);
     }
 
     /**
-     * @param class-string $class
+     * What was given by a name it is not looked for by.
+     *
+     * @return list<Problem>
      */
+    public function misnamed(): array
+    {
+        $problems = array_map(static fn(string $name): Problem => new Problem(Name::of($name), "It is given twice, the second time as {$name}."), $this->again);
+
+        foreach ($this->names as $key => $name) {
+            $class = Name::of($name);
+
+            if (Name::key($class) !== $key) {
+                $problems[] = new Problem($class, "It is given as {$name}, which is an alias: give it by its own name.");
+            }
+        }
+
+        return $problems;
+    }
+
+    /** @param string $class as {@see Name::of()} tells it */
     public function of(string $class): Recipe
     {
-        $given = $this->given[$class] ?? null;
+        if (!Name::isClass($class)) {
+            return new Recipe($class, problems: ['There is no such class.']);
+        }
+
+        $given = $this->given[Name::key($class)] ?? null;
 
         return match (true) {
             $given instanceof Closure && $class !== Closure::class => $this->factory($class, $given),
@@ -49,10 +98,10 @@ final readonly class Recipes
     private function other(string $class, string $other): Recipe
     {
         return match (true) {
-            !class_exists($other) && !interface_exists($other) => new Recipe($class, problems: ["{$other} is given for it, but there is no such class."]),
-            $other === $class => new Recipe($class, problems: ['It is given for itself: leave it out, a class is built without that.']),
+            !Name::isClass($other) => new Recipe($class, problems: ["{$other} is given for it, but there is no such class."]),
+            Name::of($other) === $class => new Recipe($class, problems: ['It is given for itself: leave it out, a class is built without that.']),
             !is_a($other, $class, true) => new Recipe($class, problems: ["{$other} is given for it, which is no {$class}."]),
-            default => new Recipe($class, other: $other),
+            default => new Recipe($class, other: Name::of($other)),
         };
     }
 
@@ -90,7 +139,7 @@ final readonly class Recipes
         $type = $parameter->getType();
         $name = $type instanceof ReflectionNamedType && !$type->isBuiltin() ? $type->getName() : '';
 
-        return (class_exists($name) || interface_exists($name)) && (!$parameter->isOptional() || $this->isGiven($name)) ? $name : null;
+        return Name::isClass($name) && (!$parameter->isOptional() || $this->isGiven($name)) ? $name : null;
     }
 
     /**
@@ -138,13 +187,15 @@ final readonly class Recipes
             unset($unknown[$key]);
 
             if (!\array_key_exists($key, $data)) {
-                if ($service !== null && ($this->isGiven($service) || ($parameter->required && !$parameter->nullable))) {
+                if ($service !== null && ($this->isGiven($service) || ($parameter->required && !$parameter->nullable && !self::isValue($service)))) {
                     $data[$key] = new Instance($service);
-                } elseif ($parameter->required && $parameter->nullable) {
+                } elseif ($parameter->required && $parameter->nullable && $parameter->classes !== [] && !self::isValue($service)) { // a service it can do without; a value has to be said
                     $data[$key] = null;
-                } elseif ($parameter->required && ($parameter->classes !== [] || $parameter->intersections !== [])) {
+                } elseif ($parameter->required && $service === null && ($parameter->classes !== [] || $parameter->intersections !== [])) {
                     $problems[] = "{$path}{$key} may be of several types: say which service it is by new Instance(...).";
                 }
+            } elseif (\is_array($data[$key]) && $service !== null && !Name::isClass($service)) {
+                $problems[] = "{$path}{$key} is of {$service}, but there is no such class.";
             } elseif (\is_array($data[$key]) && $service !== null && self::isBuilt($service)) {
                 [$data[$key], $inside] = $this->fill($service, $data[$key], "{$path}{$key}.");
                 $problems = [...$problems, ...$inside];
@@ -173,6 +224,12 @@ final readonly class Recipes
     {
         $reflection = new ReflectionClass($class);
 
-        return $reflection->isInstantiable() && $reflection->isUserDefined() && !(class_exists(CollectionShape::class) && CollectionShape::isCollection($class));
+        return $reflection->isInstantiable() && $reflection->isUserDefined() && !self::isValue($class);
+    }
+
+    /** Whether the class is of values, not of services: nobody but the programmer can say which one is meant. */
+    private static function isValue(?string $class): bool
+    {
+        return $class !== null && (enum_exists($class) || (class_exists(CollectionShape::class) && CollectionShape::isCollection($class)));
     }
 }
