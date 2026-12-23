@@ -11,12 +11,14 @@ final readonly class Problem
      * @param string       $class   whose wiring it is
      * @param string       $message what is wrong and, where it is known, what to do
      * @param list<string> $chain   who needs the class, from the one asked for; empty when it is asked for itself
+     * @param string       $key     what the last of them takes it for: a key of its data, or a parameter of its closure, or several; empty when it is
+     *                              not known, or the class stands for another
      */
-    public function __construct(public string $class, public string $message, public array $chain = []) {}
+    public function __construct(public string $class, public string $message, public array $chain = [], public string $key = '') {}
 
     public function text(): string
     {
-        return "{$this->class}: {$this->message}" . ($this->chain === [] ? '' : ' (needed by ' . implode(' → ', $this->chain) . ')');
+        return "{$this->class}: {$this->message}" . ($this->chain === [] ? '' : ' (needed by ' . implode(' → ', $this->chain) . ($this->key === '' ? '' : ", as {$this->key}") . ')');
     }
 
     /**

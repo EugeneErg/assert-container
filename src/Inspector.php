@@ -30,8 +30,9 @@ final class Inspector
 
     /**
      * @param list<string> $chain who needs it
+     * @param string       $key   what the last of them needs it for
      */
-    public function visit(string $class, array $chain = []): void
+    public function visit(string $class, array $chain = [], string $key = ''): void
     {
         $since = array_search($class, $chain, true);
 
@@ -49,19 +50,20 @@ final class Inspector
         $recipe = $this->recipes->of($class);
 
         foreach ($recipe->problems as $problem) {
-            $this->problems[] = new Problem($class, $problem, $chain);
+            $this->problems[] = new Problem($class, $problem, $chain, $key);
         }
 
-        $needs = $this->needs[$class] = array_values(array_unique($recipe->needs()));
+        $needs = $recipe->needs();
+        $classes = $this->needs[$class] = array_keys($needs);
 
-        foreach ($needs as $needed) {
-            $this->visit($needed, [...$chain, $class]);
+        foreach ($needs as $needed => $for) {
+            $this->visit($needed, [...$chain, $class], $for);
         }
 
-        $missing = array_filter($needs, static fn(string $needed): bool => !Name::isClass($needed));
+        $missing = array_filter($classes, static fn(string $needed): bool => !Name::isClass($needed));
 
         if ($recipe->ready === null && $recipe->other === null && $recipe->factory === null && $recipe->problems === [] && $missing === []) {
-            $this->check($recipe, $chain);
+            $this->check($recipe, $chain, $key);
         }
     }
 
@@ -71,21 +73,21 @@ final class Inspector
     }
 
     /** @param list<string> $chain */
-    private function check(Recipe $recipe, array $chain): void
+    private function check(Recipe $recipe, array $chain, string $key): void
     {
         /** @var class-string $class a constructor is of a class there is */
         $class = $recipe->class;
         $inspection = Assert::inspect($class, $this->promised($recipe->data));
 
         foreach ($inspection->violations as $violation) {
-            $this->problems[] = new Problem($class, $violation->message, $chain);
+            $this->problems[] = new Problem($class, $violation->message, $chain, $key);
         }
 
         foreach ($inspection->unchecked as $unchecked) {
             if ($unchecked->code !== 'attributes') {
-                $this->unchecked[] = new Problem($class, "{$unchecked->label()}: {$unchecked->code} is checked when it is built.", $chain);
+                $this->unchecked[] = new Problem($class, "{$unchecked->label()}: {$unchecked->code} is checked when it is built.", $chain, $key);
             } elseif ($this->isMadeByClosure($recipe->data, $unchecked->path)) { // the data of any other service are checked by themselves
-                $this->unchecked[] = new Problem($class, "{$unchecked->label()}: a closure makes it, so its attributes are checked when it is built.", $chain);
+                $this->unchecked[] = new Problem($class, "{$unchecked->label()}: a closure makes it, so its attributes are checked when it is built.", $chain, $key);
             }
         }
     }

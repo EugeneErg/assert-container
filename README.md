@@ -76,9 +76,11 @@ foreach ($inspection->problems as $problem) {
 ```
 
 ```
-Books: It cannot be built: say which class stands for it. (needed by ShowBooks)
+Books: It cannot be built: say which class stands for it. (needed by ShowBooks, as books)
 Settings: tabel is given, but it takes nothing of this name.
 ```
+
+In brackets is who needs the class, and the key of its data the class is for.
 
 `inspect()` goes over the classes you name and everything given. It makes no object and calls no closure, so it needs no database and may run in CI. It finds:
 

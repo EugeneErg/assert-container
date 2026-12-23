@@ -248,7 +248,7 @@ final class ContainerTest extends TestCase
     /** @return iterable<string, array{0: list<string>, 1: array<string, array<array-key, mixed>|object|string>, 2?: class-string}> */
     public static function provideProblemCases(): iterable
     {
-        $needed = ' (needed by Service → Books)';
+        $needed = ' (needed by Service → Books, as settings)';
         $limit = ['limit' => 5];
 
         yield 'nothing said' => [["Settings: limit must exist{$needed}"], []];
@@ -261,17 +261,17 @@ final class ContainerTest extends TestCase
 
         yield 'wrong value inside' => [['Service: books.settings.limit must be of type int, string given'], [Settings::class => $limit, Service::class => ['books' => ['settings' => ['limit' => 'a']]]]];
 
-        yield 'interface' => [['Shelf: It cannot be built: say which class stands for it. (needed by Reader)'], [], Reader::class];
+        yield 'interface' => [['Shelf: It cannot be built: say which class stands for it. (needed by Reader, as shelf)'], [], Reader::class];
 
         yield 'abstract class' => [['Half: It cannot be built: say which class stands for it.'], [], Half::class];
 
-        yield 'class of PHP' => [['DateTimeImmutable: It is not built by the container: give an object of it, or a closure which makes one. (needed by Dated)'], [], Dated::class];
+        yield 'class of PHP' => [['DateTimeImmutable: It is not built by the container: give an object of it, or a closure which makes one. (needed by Dated, as since)'], [], Dated::class];
 
         yield 'enum' => [['Color: It is not built by the container: give an object of it, or a closure which makes one.'], [], Color::class];
 
         yield 'private constructor' => [['Closed: It is not built by the container: give an object of it, or a closure which makes one.'], [], Closed::class];
 
-        yield 'the container' => [['Psr\Container\ContainerInterface: A service does not take the container: name what it needs in its constructor. (needed by Greedy)'], [], Greedy::class];
+        yield 'the container' => [['Psr\Container\ContainerInterface: A service does not take the container: name what it needs in its constructor. (needed by Greedy, as container)'], [], Greedy::class];
 
         yield 'any number' => [['Many: Many::__construct() takes ...$shelves: no key of the data stands for the rest of the arguments.'], [], Many::class];
 
@@ -283,15 +283,27 @@ final class ContainerTest extends TestCase
 
         yield 'object of another class' => [["Settings: Rare is given for it, which is no Settings.{$needed}"], [Settings::class => new Rare()]];
 
-        yield 'another class which is not it' => [['Shelf: Settings is given for it, which is no Shelf. (needed by Reader)'], [Shelf::class => Settings::class, Settings::class => $limit], Reader::class];
+        yield 'another class which is not it' => [['Shelf: Settings is given for it, which is no Shelf. (needed by Reader, as shelf)'], [Shelf::class => Settings::class, Settings::class => $limit], Reader::class];
 
-        yield 'no such class' => [['Shelf: App\Nothing is given for it, but there is no such class. (needed by Reader)'], [Shelf::class => 'App\Nothing'], Reader::class];
+        yield 'no such class' => [['Shelf: App\Nothing is given for it, but there is no such class. (needed by Reader, as shelf)'], [Shelf::class => 'App\Nothing'], Reader::class];
+
+        yield 'names of the data' => [
+            ['Token: value must exist (needed by Mail, as MAIL_TOKEN, MAIL_KEY)'],
+            [Mail::class => ['MAIL_HOST' => 'localhost']],
+            Mail::class,
+        ];
+
+        yield 'parameter of a closure' => [
+            ['Token: value must exist (needed by stdClass, as secret)'],
+            [stdClass::class => static fn(Token $secret): stdClass => (object) [$secret]],
+            stdClass::class,
+        ];
 
         yield 'every instance' => [
             [
-                'Half: It cannot be built: say which class stands for it. (needed by Pipeline)',
-                'Named: It cannot be built: say which class stands for it. (needed by Pipeline)',
-                'Settings: limit must exist (needed by Pipeline)',
+                'Half: It cannot be built: say which class stands for it. (needed by Pipeline, as shelves.0)',
+                'Named: It cannot be built: say which class stands for it. (needed by Pipeline, as shelves.1.0)',
+                'Settings: limit must exist (needed by Pipeline, as either)',
             ],
             [Pipeline::class => ['shelves' => [new Instance(Half::class), [new Instance(Named::class)]], 'either' => new Instance(Settings::class)]],
             Pipeline::class,
@@ -303,9 +315,9 @@ final class ContainerTest extends TestCase
             Twice::class,
         ];
 
-        yield 'instance of no class' => [['App\Nope: There is no such class. (needed by Pipeline)'], [Pipeline::class => ['shelves' => [new Instance('App\Nope')], 'either' => 'x']], Pipeline::class]; // @phpstan-ignore argument.type
+        yield 'instance of no class' => [['App\Nope: There is no such class. (needed by Pipeline, as shelves.0)'], [Pipeline::class => ['shelves' => [new Instance('App\Nope')], 'either' => 'x']], Pipeline::class]; // @phpstan-ignore argument.type
 
-        yield 'type of no class' => [['App\Nope: There is no such class. (needed by Misses)'], [], Misses::class];
+        yield 'type of no class' => [['App\Nope: There is no such class. (needed by Misses, as nope)'], [], Misses::class];
 
         yield 'array for a type of no class' => [['Misses: nope is of App\Nope, but there is no such class.'], [Misses::class => ['nope' => []]], Misses::class];
 
@@ -541,7 +553,7 @@ final class ContainerTest extends TestCase
 
         self::assertSame([], $inspection->problems);
         self::assertSame([
-            Books::class . ': settings: a closure makes it, so its attributes are checked when it is built. (needed by ' . Service::class . ')',
+            Books::class . ': settings: a closure makes it, so its attributes are checked when it is built. (needed by ' . Service::class . ', as books)',
             Service::class . ': settings: a closure makes it, so its attributes are checked when it is built.',
         ], self::texts($inspection->unchecked));
 
@@ -627,6 +639,19 @@ final readonly class Strict
 final readonly class Outside
 {
     public function __construct(public Strict $strict) {}
+}
+final readonly class Token
+{
+    public function __construct(private string $value) {}
+
+    public function reveal(): string
+    {
+        return $this->value;
+    }
+}
+final readonly class Mail
+{
+    public function __construct(#[A\From('MAIL_HOST')] public string $host, #[A\From('MAIL_TOKEN')] public Token $token, #[A\From('MAIL_KEY')] public Token $key) {}
 }
 interface Shelf {}
 interface Named extends Shelf {}
