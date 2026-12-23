@@ -19,6 +19,7 @@ use EugeneErg\AssertContainer\Problem;
 use EugeneErg\AssertContainer\WiringException;
 use EugeneErg\Collections\StringList;
 use IteratorAggregate;
+use LogicException;
 use Override;
 use PHPUnit\Framework\Attributes\CoversNamespace;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -138,7 +139,7 @@ final class ContainerTest extends TestCase
         self::assertSame($container->get(Settings::class), $service->settings);
     }
 
-    public function testNamesOfTheDataAndPropertiesSetAfter(): void
+    public function testNamesOfTheData(): void
     {
         $container = new Container([Settings::class => ['limit' => 5], Mapped::class => ['LIMIT' => 3]]);
         $mapped = $container->get(Mapped::class);
@@ -146,6 +147,32 @@ final class ContainerTest extends TestCase
         self::assertSame(3, $mapped->limit);
         self::assertSame($container->get(Books::class), $mapped->books);
         self::assertSame([], $container->inspect()->problems);
+    }
+
+    public function testAPropertyTheConstructorSetsByItselfIsNotAskedFor(): void
+    {
+        $container = new Container([Counter::class => ['start' => 2]]);
+
+        self::assertSame([], $container->inspect()->problems);
+        self::assertSame(3, $container->get(Counter::class)->next);
+    }
+
+    public function testAPropertyLeftWithNoValue(): void
+    {
+        $container = new Container();
+        self::assertStringContainsString(Bare::class . '::$next gets no value', self::texts($container->inspect(Bare::class)->problems)[0] ?? '');
+        self::assertSame([], $container->inspect(Forgetful::class)->problems, 'what a constructor sets is seen only when it is called');
+        $failure = null;
+
+        try {
+            $container->get(Forgetful::class);
+        } catch (LogicException $exception) {
+            $failure = $exception;
+        }
+
+        self::assertNotNull($failure);
+        self::assertSame(LogicException::class, $failure::class, 'it is of the class, not of the wiring');
+        self::assertStringContainsString('$next', $failure->getMessage());
     }
 
     public function testACollectionTakesAnArrayAsItsElements(): void
@@ -600,11 +627,28 @@ final readonly class Optional
 {
     public function __construct(public ?Settings $settings, public ?Shelf $shelf = null, public Rare $rare = new Rare()) {}
 }
-final class Mapped
+final class Counter
 {
-    public Books $books; // @phpstan-ignore property.uninitialized (the container sets it)
+    public int $next;
 
-    public function __construct(#[A\From('LIMIT')] public readonly int $limit) {}
+    public function __construct(int $start)
+    {
+        $this->next = $start + 1;
+    }
+}
+final class Bare
+{
+    public int $next; // @phpstan-ignore property.uninitialized
+}
+final class Forgetful
+{
+    public int $next; // @phpstan-ignore property.uninitialized
+
+    public function __construct(public readonly int $start = 1) {}
+}
+final readonly class Mapped
+{
+    public function __construct(#[A\From('LIMIT')] public int $limit, public Books $books) {}
 }
 final readonly class Pipeline
 {

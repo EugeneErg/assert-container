@@ -94,6 +94,8 @@ A value has to be given even when it may be null: a forgotten `?string $dsn` is 
 
 `$inspection->unchecked` tells what only the objects can: `#[A\Count(min: 1)]` about a collection a closure makes, or the attributes of a class a closure makes. They are checked when the service that takes it is built.
 
+A public property a constructor leaves with no value is seen only when the constructor is called: `get()` throws a `LogicException` that names it.
+
 `get()` throws `WiringException` with the same list, not only with the problem met first, and `NotFoundException` for what `has()` tells there is none. An exception of a constructor or a closure passes through as it is, one of Assert too.
 
 ## What it does not do
