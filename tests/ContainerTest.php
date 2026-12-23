@@ -149,6 +149,15 @@ final class ContainerTest extends TestCase
         self::assertSame([], $container->inspect()->problems);
     }
 
+    public function testAServiceWithNamesOfItsOwnIsTakenByAnother(): void
+    {
+        $container = new Container([Settings::class => ['limit' => 5], Mapped::class => ['LIMIT' => 3]]);
+
+        self::assertSame([], $container->inspect(MappedHolder::class)->problems);
+        self::assertSame($container->get(Mapped::class), $container->get(MappedHolder::class)->mapped);
+        self::assertSame([], (new Container([Mapped::class => $container->get(Mapped::class)]))->inspect(MappedHolder::class)->problems);
+    }
+
     public function testAPropertyTheConstructorSetsByItselfIsNotAskedFor(): void
     {
         $container = new Container([Counter::class => ['start' => 2]]);
@@ -663,6 +672,10 @@ final class Forgetful
     public int $next; // @phpstan-ignore property.uninitialized
 
     public function __construct(public readonly int $start = 1) {}
+}
+final readonly class MappedHolder
+{
+    public function __construct(public Mapped $mapped) {}
 }
 final readonly class Mapped
 {
