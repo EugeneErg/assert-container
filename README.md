@@ -102,9 +102,9 @@ The values of a class are checked once the names in its data are right.
 
 ## Speed
 
-The classes are read by reflection once in a process. 300 services that need each other are built in about 10 ms and checked in about 40 ms.
+The classes are read by reflection once in a process. 300 services in ten layers, three dependencies each, are built in about 30 ms, and in about 15 ms by another container in the same process.
 
-Assert checks the public properties of an object it is given, and those of the objects in them. Keep the services of a service private: with public ones, eugene-erg/assert 1.4.0 goes over all that is behind them again for every service, and a deep graph becomes slow.
+Keep the dependencies of a service private, as they usually are. Assert checks the public properties of an object it is given, with all that is behind them, so with public dependencies the same 300 services take about 800 ms.
 
 ## Development
 

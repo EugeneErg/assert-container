@@ -18,7 +18,7 @@
     ],
     "require": {
         "php": "^8.3",
-        "eugene-erg/assert": "^1.4",
+        "eugene-erg/assert": "^1.4.1",
         "psr/container": "^2.0"
     },
     "require-dev": {
