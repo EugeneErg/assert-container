@@ -347,6 +347,24 @@ final class ContainerTest extends TestCase
         }
     }
 
+    public function testWhoTakesWhat(): void
+    {
+        $container = new Container([
+            Settings::class => ['limit' => 5],
+            Shelf::class => Books::class,
+            stdClass::class => static fn(Reader $reader, Reader $again, Settings $settings): stdClass => (object) [$reader, $settings, $again],
+        ]);
+
+        self::assertSame([
+            Service::class => [Books::class, Settings::class],
+            Books::class => [Settings::class],
+            Settings::class => [],
+            Shelf::class => [Books::class],
+            stdClass::class => [Reader::class, Settings::class],
+            Reader::class => [Shelf::class],
+        ], $container->inspect(Service::class)->needs);
+    }
+
     public function testTheRulesOfAServiceAreNotLeftUnchecked(): void
     {
         self::assertSame([], (new Container([Settings::class => ['limit' => 5]]))->inspect(Service::class)->unchecked);

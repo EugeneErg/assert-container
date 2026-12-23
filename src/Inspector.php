@@ -23,6 +23,9 @@ final class Inspector
     /** @var list<Problem> */
     private array $unchecked = [];
 
+    /** @var array<string, list<string>> */
+    private array $needs = [];
+
     public function __construct(private readonly Recipes $recipes) {}
 
     /**
@@ -49,11 +52,13 @@ final class Inspector
             $this->problems[] = new Problem($class, $problem, $chain);
         }
 
-        foreach ($recipe->needs() as $needed) {
+        $needs = $this->needs[$class] = array_values(array_unique($recipe->needs()));
+
+        foreach ($needs as $needed) {
             $this->visit($needed, [...$chain, $class]);
         }
 
-        $missing = array_filter($recipe->needs(), static fn(string $needed): bool => !Name::isClass($needed));
+        $missing = array_filter($needs, static fn(string $needed): bool => !Name::isClass($needed));
 
         if ($recipe->ready === null && $recipe->other === null && $recipe->factory === null && $recipe->problems === [] && $missing === []) {
             $this->check($recipe, $chain);
@@ -62,7 +67,7 @@ final class Inspector
 
     public function result(): Inspection
     {
-        return new Inspection($this->problems, $this->unchecked);
+        return new Inspection($this->problems, $this->unchecked, $this->needs);
     }
 
     /** @param list<string> $chain */
