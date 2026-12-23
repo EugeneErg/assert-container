@@ -76,7 +76,7 @@ final class Container implements ContainerInterface
 
         $inspection = $inspector->result();
 
-        return new Inspection([...$inspection->problems, ...$this->recipes->misnamed()], $inspection->unchecked);
+        return new Inspection([...$inspection->problems, ...$this->recipes->misnamed()], $inspection->unchecked, $inspection->needs);
     }
 
     /**
